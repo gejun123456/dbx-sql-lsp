@@ -10,7 +10,17 @@ fn ident(c: char) -> bool {
 }
 
 pub fn complete(uri: &str, sql: &str, at: Position, options: &Options) -> Vec<CompletionItem> {
-    if sql.len() > MAX_DOCUMENT_BYTES {
+    complete_with_trigger(uri, sql, at, options, false)
+}
+
+pub fn complete_with_trigger(
+    uri: &str,
+    sql: &str,
+    at: Position,
+    options: &Options,
+    space: bool,
+) -> Vec<CompletionItem> {
+    if sql.len() > MAX_DOCUMENT_BYTES || (space && options.schema.is_none()) {
         return vec![];
     }
     let lines = Lines::new(sql);
@@ -47,6 +57,10 @@ pub fn complete(uri: &str, sql: &str, at: Position, options: &Options) -> Vec<Co
         None
     };
     let table_position = matches!(prev,Some(Token::Word(w)) if matches!(w.value.to_ascii_uppercase().as_str(),"FROM"|"INTO"|"UPDATE"|"JOIN"|"TABLE"));
+    let joins = crate::join::suggest(options, id, &tokens, left, after, &prefix, range);
+    if space {
+        return joins;
+    }
     let mut items = BTreeMap::new();
     let mut add = |name: &str, kind: Kind, detail: &str| {
         let key = name.to_lowercase();
@@ -112,5 +126,5 @@ pub fn complete(uri: &str, sql: &str, at: Position, options: &Options) -> Vec<Co
             add(name, Kind::FUNCTION, "SQL function");
         }
     }
-    items.into_values().take(256).collect()
+    joins.into_iter().chain(items.into_values()).take(256).collect()
 }

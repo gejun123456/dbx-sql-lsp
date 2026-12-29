@@ -42,6 +42,40 @@ The same settings can be supplied by the client in LSP `initializationOptions`:
 
 The server accepts `workspace/didChangeConfiguration` with this settings object or its `dbxSql` subsection and rechecks open files. A configuration message overrides the startup values. No automatic access to project files, credentials, or the IDE's connection list is required.
 
+## JOIN completion
+
+With a table snapshot, type a space after `JOIN` or `ON`, or use your editor's manual completion command. For example, given `users(id)` and `orders(user_id)`, the first suggestion depends on the cursor position.
+
+| SQL before the cursor | Text inserted |
+|---|---|
+| `SELECT * FROM users u JOIN ` | `orders o ON o.user_id = u.id` |
+| `SELECT * FROM users u JOIN orders o ` | `ON o.user_id = u.id` |
+| `SELECT * FROM users u JOIN orders o ON ` | `o.user_id = u.id` |
+| `SELECT * FROM users u JOIN orders o ON u.` | `id = o.user_id` |
+
+The original table-to-columns JSON format still works. If you know the foreign keys, use the following extended format for `--schema`. Each entry describes one relationship. Put composite columns in matching order.
+
+```json
+{
+  "tables": {
+    "users": ["id", "tenant_id"],
+    "orders": ["id", "user_id", "tenant_id"]
+  },
+  "foreignKeys": [
+    {
+      "table": "orders",
+      "columns": ["tenant_id", "user_id"],
+      "refTable": "users",
+      "refColumns": ["tenant_id", "id"]
+    }
+  ]
+}
+```
+
+For LSP initialization or configuration, put the table map in `schema` and the array in the sibling `foreignKeys` field. Use the same fully qualified table keys in both. The example produces `o.tenant_id = u.tenant_id AND o.user_id = u.id`. If two foreign keys connect the same tables, each gets a separate completion.
+
+Declared keys rank first. In the absence of a declared link for a pair of tables, the server can infer a relationship from names such as `user_id` or `userId` and a matching `users.id`. Look for **Inferred from column names** in the completion details. Check those suggestions before using them, especially for multi-tenant data. The server skips unrelated pairs that only share a column called `id`. It does not infer keys through views of a query such as derived tables and CTEs.
+
 ## Dialects and limits
 
 - `auto` (default) selects MySQL for `.mysql`, PostgreSQL for `.pgsql` / `.psql`, SQLite for `.sqlite`, and the generic parser with scoped aliases for `.sql`. Explicit `generic` skips alias checks. Also available are `sqlserver`, `duckdb`, `clickhouse`, `hive`, `spark`, `doris`, `starrocks` and other DBX dialect mappings. Coverage varies. Set `checkAliases` to false to suppress alias diagnostics.

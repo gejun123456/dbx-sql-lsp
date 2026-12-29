@@ -37,9 +37,17 @@ fn main() -> Result<()> {
             "--stdio" => (),
             "--dialect" => defaults["dialect"] = args.next().ok_or("missing dialect")?.into(),
             "--schema" => {
-                defaults["schema"] = serde_json::from_reader::<_, Value>(std::fs::File::open(
+                let mut snapshot = serde_json::from_reader::<_, Value>(std::fs::File::open(
                     args.next().ok_or("missing schema file")?,
-                )?)?
+                )?)?;
+                if snapshot["tables"].is_object() {
+                    defaults["schema"] = snapshot["tables"].take();
+                    if let Some(keys) = snapshot.get_mut("foreignKeys") {
+                        defaults["foreignKeys"] = keys.take();
+                    }
+                } else {
+                    defaults["schema"] = snapshot;
+                }
             }
             _ => return Err(format!("unknown option: {arg}").into()),
         }
@@ -61,7 +69,7 @@ fn main() -> Result<()> {
         id,
         json!({
             "capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":2},
-                "completionProvider":{"triggerCharacters":["."]}},
+                "completionProvider":{"triggerCharacters":["."," "]}},
             "serverInfo":{"name":"dbx-sql-lsp","version":VERSION}
         }),
     )?;
@@ -113,9 +121,11 @@ fn serve(conn: &Connection, defaults: &Value, mut opts: Options) -> Result<()> {
                         Ok(params) => {
                             let at = params.text_document_position;
                             let uri = at.text_document.uri;
-                            let items = docs
-                                .get(uri.as_str())
-                                .map(|doc| dbx_sql_lsp::complete(uri.as_str(), &doc.text, at.position, &opts));
+                            let items = docs.get(uri.as_str()).map(|doc| {
+                                let space =
+                                    params.context.as_ref().and_then(|c| c.trigger_character.as_deref()) == Some(" ");
+                                dbx_sql_lsp::complete_with_trigger(uri.as_str(), &doc.text, at.position, &opts, space)
+                            });
                             Response::new_ok(req.id, items)
                         }
                         Err(_) => Response::new_err(

@@ -1,5 +1,6 @@
 mod completion;
-pub use completion::complete;
+mod join;
+pub use completion::{complete, complete_with_trigger};
 mod sql;
 mod sql_analysis;
 mod sql_syntax;
@@ -19,11 +20,32 @@ pub struct Options {
     pub dialect: Option<String>,
     /// Optional, complete snapshot. No connection strings or database access.
     pub schema: Option<HashMap<String, Vec<String>>>,
+    /// Each entry describes one relationship, including composite keys in column order.
+    pub foreign_keys: Vec<ForeignKey>,
     pub check_aliases: Option<bool>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForeignKey {
+    pub table: String,
+    pub columns: Vec<String>,
+    pub ref_table: String,
+    pub ref_columns: Vec<String>,
 }
 
 impl Options {
     pub fn validate(&self) -> Result<(), String> {
+        for (index, key) in self.foreign_keys.iter().enumerate() {
+            if key.columns.is_empty()
+                || key.columns.len() != key.ref_columns.len()
+                || key.table.is_empty()
+                || key.ref_table.is_empty()
+                || key.columns.iter().chain(&key.ref_columns).any(String::is_empty)
+            {
+                return Err(format!("foreignKeys[{index}] requires two tables and matching nonempty column lists"));
+            }
+        }
         if let Some(id) = &self.dialect {
             if !matches!(id.as_str(), "auto" | "generic" | "ansi")
                 && sql_analysis::normalize_dialect(Some(id)).id == "generic"

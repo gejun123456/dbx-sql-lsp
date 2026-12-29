@@ -18,7 +18,9 @@ fn stdio_edit_complete_reconfigure_close() {
     send(
         json!({"id":1,"method":"initialize","params":{"capabilities":{},"initializationOptions":{"schema":{"users":["id","email"]}}}}),
     );
-    assert_eq!(read()["result"]["capabilities"]["positionEncoding"], "utf-16");
+    let init = read();
+    assert_eq!(init["result"]["capabilities"]["positionEncoding"], "utf-16");
+    assert_eq!(init["result"]["capabilities"]["completionProvider"]["triggerCharacters"], json!([".", " "]));
     send(json!({"method":"initialized","params":{}}));
     let uri = "file:///test.sql";
     send(
@@ -53,6 +55,26 @@ fn stdio_edit_complete_reconfigure_close() {
     let fresh = read();
     assert_eq!(fresh["params"]["version"], 3);
     assert_eq!(fresh["params"]["diagnostics"], json!([]));
+    send(json!({"method":"workspace/didChangeConfiguration","params":{"settings":{"dbxSql":{
+        "schema":{"users":["id"],"orders":["owner"]},
+        "foreignKeys":[{"table":"orders","columns":["owner"],"refTable":"users","refColumns":["id"]}]
+    }}}}));
+    assert_eq!(read()["params"]["diagnostics"], json!([]));
+    let sql = "SELECT * FROM users u JOIN orders o ON ";
+    send(
+        json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":4},"contentChanges":[{"text":sql}]}}),
+    );
+    assert_eq!(read()["params"]["version"], 4);
+    for (id, pos) in [(10, 7), (11, sql.len())] {
+        send(json!({"id":id,"method":"textDocument/completion","params":{"textDocument":{"uri":uri},
+            "position":{"line":0,"character":pos},"context":{"triggerKind":2,"triggerCharacter":" "}}}));
+        let result = read();
+        if id == 10 {
+            assert_eq!(result["result"], json!([]));
+        } else {
+            assert_eq!(result["result"][0]["textEdit"]["newText"], r#"o."owner" = u.id"#);
+        }
+    }
     send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}));
     assert_eq!(read()["params"], json!({"uri":uri,"diagnostics":[]}));
     send(json!({"id":3,"method":"shutdown","params":null}));
