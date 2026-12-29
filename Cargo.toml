@@ -1,0 +1,20 @@
+[package]
+name = "dbx-sql-lsp"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+description = "Offline SQL language server based on the DBX SQL analyzer"
+license = "Apache-2.0"
+repository = "https://github.com/gejun123456/dbx-sql-lsp"
+include = ["src/**", "tests/**", "README*", "LICENSE", "NOTICE", "Cargo.*"]
+
+[dependencies]
+lsp-server = "0.7.9"
+lsp-types = "0.97"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlparser = { version = "=0.62.0", features = ["visitor"] }
+
+[profile.release]
+strip = true

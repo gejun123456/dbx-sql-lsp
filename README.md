@@ -1,0 +1,61 @@
+# dbx-sql-lsp
+
+An independent SQL language server for editors that speak LSP over standard input/output. It checks the text as you type. It never runs SQL or connects to your database.
+
+The Rust parser, statement diagnostics and reference analysis come from [DBX v0.6.85](https://github.com/t8y2/dbx/tree/v0.6.85/crates/dbx-sql-core/src). This project adds the language server, document synchronization, completion, offline schema checks and an editor-oriented statement splitter. See [NOTICE](NOTICE) and [LICENSE](LICENSE).
+
+## Install
+
+Download an archive from [Releases](https://github.com/gejun123456/dbx-sql-lsp/releases) and put the extracted executable on your PATH, or use a current stable Rust toolchain.
+
+```sh
+cargo install --locked --git https://github.com/gejun123456/dbx-sql-lsp
+dbx-sql-lsp --version
+```
+
+Configure your editor to run `dbx-sql-lsp --stdio` for SQL documents. There is no TCP listener. Without arguments the server also uses stdio.
+
+## Try it
+
+Type `SELEC 1;`. The server reports the misspelled keyword, suggests SELECT and clears the diagnostic when you insert the missing T. It can also detect errors in later statements, unknown aliases, duplicate result labels and some GROUP BY violations.
+
+For table and column checks supply a **complete** snapshot of the relevant table names. Omit the schema if you have no snapshot. An empty column list means a known table whose columns are unavailable.
+
+```json
+{
+  "users": ["id", "email"],
+  "public.orders": ["id", "user_id"]
+}
+```
+
+Save this as `schema.json` and launch the server with `dbx-sql-lsp --dialect postgres --schema schema.json`. The path is read only when explicitly supplied by the launcher. In `SELECT u. FROM users u;` request completion just after the dot. Try `u.emial` to get an unknown-column error. Keywords and common SQL functions work without a schema.
+
+The same settings can be supplied by the client in LSP `initializationOptions`:
+
+```json
+{
+  "dialect": "mysql",
+  "checkAliases": true,
+  "schema": { "users": ["id", "email"] }
+}
+```
+
+The server accepts `workspace/didChangeConfiguration` with this settings object or its `dbxSql` subsection and rechecks open files. A configuration message overrides the startup values. No automatic access to project files, credentials, or the IDE's connection list is required.
+
+## Dialects and limits
+
+- `auto` (default) selects MySQL for `.mysql`, PostgreSQL for `.pgsql` / `.psql`, SQLite for `.sqlite`, and the generic parser with scoped aliases for `.sql`. Explicit `generic` skips alias checks. Also available are `sqlserver`, `duckdb`, `clickhouse`, `hive`, `spark`, `doris`, `starrocks` and other DBX dialect mappings. Coverage varies. Set `checkAliases` to false to suppress alias diagnostics.
+- Semicolons in literals and comments stay inside their statement. Client directives, stored procedure delimiters, template languages and vendor-specific syntax can produce inaccurate results. These are parser checks, not database validation.
+- Schema checks cover SELECT references. Match table keys to the qualification in your query. Lookup ignores ASCII case. Unqualified columns in ambiguous joins are skipped. Completion is scoped to the current statement and is best-effort on incomplete SQL.
+- The server accepts full and incremental changes, uses UTF-16 positions and sends versioned push diagnostics. Limits are 2 MiB per document, 128 KiB per statement, 100 diagnostics and 256 completion suggestions.
+- OpenIDEA builds with the integration can select **Settings → Languages & Frameworks → Language Servers → SQL → dbx-sql-lsp**. That integration uses the server for diagnostics and keeps the IDE's live data-source completion. Other LSP clients can use both diagnostics and completion directly.
+
+## Development
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+```
+
+The tests include the original DBX analyzer cases and a real stdio client that edits, fixes and closes a SQL document.

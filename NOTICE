@@ -1,0 +1,15 @@
+dbx-sql-lsp
+Copyright 2026 dbx-sql-lsp contributors
+
+Portions of this software are derived from t8y2/dbx, copyright DBX contributors,
+Apache License 2.0. This is an independent language server, not an official DBX release.
+Source: https://github.com/t8y2/dbx/tree/98d85d34e7c9213fc0508220984380da577523a1/crates/dbx-sql-core/src
+
+src/sql_analysis.rs, src/sql_analysis/grouping_dialect.rs and src/sql_syntax.rs
+are extracted from DBX v0.6.85. The application-specific dependencies were
+replaced with a tokenizer-based statement splitter and editor integration.
+See file headers for changes. The original tests for the extracted modules
+are retained. DBX's desktop UI, drivers and database credentials are not used.
+
+Includes Apache DataFusion SQL Parser (sqlparser), Apache License 2.0.
+https://github.com/apache/datafusion-sqlparser-rs
