@@ -78,18 +78,46 @@ fn analyze_statement(sql: &str, dialect: Option<&str>) -> SqlEditorAnalysis {
 }
 
 fn missing_expression_diagnostic(sql: &str, dialect: &str) -> Option<SqlSyntaxDiagnostic> {
-    let dialect = dialect_for_id(dialect);
-    let tokens = Tokenizer::new(dialect.as_ref(), sql).tokenize_with_location().ok()?;
+    use sqlparser::keywords::Keyword;
+
+    let parser_dialect = dialect_for_id(dialect);
+    let tokens = Tokenizer::new(parser_dialect.as_ref(), sql).tokenize_with_location().ok()?;
     let tokens: Vec<TokenWithSpan> =
         tokens.into_iter().filter(|token| !matches!(token.token, Token::Whitespace(_) | Token::EOF)).collect();
     for index in 1..tokens.len() {
         let token = &tokens[index];
+        // sqlparser accepts an empty DISTINCT ON list and can consume a reserved
+        // clause keyword as a custom type name after a PostgreSQL cast.
+        if dialect == "postgres"
+            && token.token == Token::RParen
+            && index >= 3
+            && tokens[index - 1].token == Token::LParen
+            && matches!(&tokens[index - 2].token, Token::Word(w) if w.keyword == Keyword::ON)
+            && matches!(&tokens[index - 3].token, Token::Word(w) if w.keyword == Keyword::DISTINCT)
+        {
+            return Some(missing(token, "an expression", ")"));
+        }
         let Token::Word(word) = &token.token else {
             continue;
         };
         let text = &word.value;
         if word.quote_style.is_some() {
             continue;
+        }
+        if dialect == "postgres"
+            && tokens[index - 1].token == Token::DoubleColon
+            && matches!(
+                word.keyword,
+                Keyword::FROM
+                    | Keyword::WHERE
+                    | Keyword::GROUP
+                    | Keyword::ORDER
+                    | Keyword::HAVING
+                    | Keyword::LIMIT
+                    | Keyword::UNION
+            )
+        {
+            return Some(missing(token, "a type name after ::", text));
         }
         if !text.eq_ignore_ascii_case("AND") && !text.eq_ignore_ascii_case("OR") {
             continue;
@@ -101,15 +129,19 @@ fn missing_expression_diagnostic(sql: &str, dialect: &str) -> Option<SqlSyntaxDi
         ) {
             continue;
         }
-        return Some(SqlSyntaxDiagnostic {
-            message: format!("Expected: an expression, found: {text}"),
-            severity: "error".to_string(),
-            span: SqlTextSpan::from(token.span),
-            expected: vec!["an expression".to_string()],
-            found: Some(text.to_string()),
-        });
+        return Some(missing(token, "an expression", text));
     }
     None
+}
+
+fn missing(token: &TokenWithSpan, expected: &str, found: &str) -> SqlSyntaxDiagnostic {
+    SqlSyntaxDiagnostic {
+        message: format!("Expected: {expected}, found: {found}"),
+        severity: "error".to_string(),
+        span: SqlTextSpan::from(token.span),
+        expected: vec![expected.to_string()],
+        found: Some(found.to_string()),
+    }
 }
 
 fn diagnostic_for_error(sql: &str, dialect: &str, error: &str) -> SqlSyntaxDiagnostic {
@@ -254,6 +286,28 @@ fn offset_span(span: SqlTextSpan, line: usize, column: usize) -> SqlTextSpan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn postgres_requires_cast_type_and_distinct_on_expression() {
+        for (sql, found) in [
+            ("SELECT id:: /* type */ fRoM users", "fRoM"),
+            ("SELECT 1:: WHERE true", "WHERE"),
+            ("SELECT DISTINCT ON ( /* key */ ) email FROM users", ")"),
+        ] {
+            let issues = analyze_sql_syntax(sql, Some("postgres"));
+            assert_eq!(issues.len(), 1, "{sql}");
+            assert_eq!(issues[0].found.as_deref(), Some(found), "{sql}");
+        }
+        for sql in [
+            "SELECT DISTINCT ON (user_id) user_id::text FROM orders",
+            r#"SELECT id::"from" FROM users"#,
+            "SELECT 1::int::text, ':: FROM', $$DISTINCT ON ()$$",
+            "SELECT EXTRACT(YEAR FROM CURRENT_DATE)::int",
+            "SELECT FROM users",
+        ] {
+            assert!(analyze_sql_syntax(sql, Some("postgres")).is_empty(), "{sql}");
+        }
+    }
 
     #[test]
     fn reports_structured_expression_errors_for_target_dialects() {
