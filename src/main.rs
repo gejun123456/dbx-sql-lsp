@@ -5,6 +5,7 @@ use lsp_types::{
     PublishDiagnosticsParams,
 };
 use serde_json::{json, Value};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::error::Error;
 use std::time::{Duration, Instant};
@@ -17,6 +18,18 @@ struct Document {
     version: i32,
     text: String,
     due: Option<Instant>,
+    dialect: Option<String>,
+}
+
+impl Document {
+    fn options<'a>(&self, settings: &'a Options) -> Cow<'a, Options> {
+        match (&self.dialect, settings.dialect.as_deref()) {
+            (Some(dialect), None | Some("auto")) => {
+                Cow::Owned(Options { dialect: Some(dialect.clone()), ..settings.clone() })
+            }
+            _ => Cow::Borrowed(settings),
+        }
+    }
 }
 
 fn main() -> Result<()> {
@@ -69,6 +82,7 @@ fn main() -> Result<()> {
         id,
         json!({
             "capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":2},
+                "experimental":{"openidea":{"sqlDialect":true}},
                 "completionProvider":{"triggerCharacters":["."," "]}},
             "serverInfo":{"name":"dbx-sql-lsp","version":VERSION}
         }),
@@ -98,7 +112,7 @@ fn serve(conn: &Connection, defaults: &Value, mut opts: Options) -> Result<()> {
             if due <= Instant::now() {
                 let doc = docs.get_mut(&uri).unwrap();
                 doc.due = None;
-                let items = diagnostics(uri.as_str(), &doc.text, &opts);
+                let items = diagnostics(uri.as_str(), &doc.text, &doc.options(&opts));
                 publish(conn, PublishDiagnosticsParams::new(uri.parse()?, items, Some(doc.version)))?;
                 continue;
             }
@@ -124,7 +138,13 @@ fn serve(conn: &Connection, defaults: &Value, mut opts: Options) -> Result<()> {
                             let items = docs.get(uri.as_str()).map(|doc| {
                                 let space =
                                     params.context.as_ref().and_then(|c| c.trigger_character.as_deref()) == Some(" ");
-                                dbx_sql_lsp::complete_with_trigger(uri.as_str(), &doc.text, at.position, &opts, space)
+                                dbx_sql_lsp::complete_with_trigger(
+                                    uri.as_str(),
+                                    &doc.text,
+                                    at.position,
+                                    &doc.options(&opts),
+                                    space,
+                                )
                             });
                             Response::new_ok(req.id, items)
                         }
@@ -153,7 +173,7 @@ fn serve(conn: &Connection, defaults: &Value, mut opts: Options) -> Result<()> {
                     let t = p.text_document;
                     docs.insert(
                         t.uri.as_str().into(),
-                        Document { version: t.version, text: t.text, due: Some(Instant::now()) },
+                        Document { version: t.version, text: t.text, due: Some(Instant::now()), dialect: None },
                     );
                 }
                 "textDocument/didChange" => {
@@ -164,7 +184,9 @@ fn serve(conn: &Connection, defaults: &Value, mut opts: Options) -> Result<()> {
                         continue;
                     }
                     if let Some(text) = apply_changes(&doc.text, p.content_changes) {
-                        *doc = Document { version: key.version, text, due: Some(Instant::now() + DELAY) };
+                        doc.version = key.version;
+                        doc.text = text;
+                        doc.due = Some(Instant::now() + DELAY);
                     } else {
                         // A partial edit against an unknown snapshot would corrupt all subsequent positions.
                         docs.remove(key.uri.as_str());
@@ -177,6 +199,25 @@ fn serve(conn: &Connection, defaults: &Value, mut opts: Options) -> Result<()> {
                     let uri = p.text_document.uri;
                     docs.remove(uri.as_str());
                     publish(conn, PublishDiagnosticsParams::new(uri, vec![], None))?;
+                }
+                "openidea/sqlDialect" => {
+                    let Some(uri) = n.params["textDocument"]["uri"].as_str() else { continue };
+                    let Some(doc) = docs.get_mut(uri) else { continue };
+                    let dialect = match n.params.get("dialect") {
+                        Some(Value::String(name)) => {
+                            let config = Options { dialect: Some(name.to_ascii_lowercase()), ..Options::default() };
+                            // An unsupported grammar must not leave a previous source's dialect active.
+                            config.validate().ok().and(config.dialect)
+                        }
+                        Some(Value::Null) => None,
+                        _ => continue,
+                    };
+                    if doc.dialect != dialect {
+                        doc.dialect = dialect;
+                        if matches!(opts.dialect.as_deref(), None | Some("auto")) {
+                            doc.due = Some(Instant::now());
+                        }
+                    }
                 }
                 "workspace/didChangeConfiguration" => {
                     let Ok(p) = serde_json::from_value::<DidChangeConfigurationParams>(n.params) else { continue };

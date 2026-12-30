@@ -82,7 +82,18 @@ Declared keys rank first. In the absence of a declared link for a pair of tables
 - Semicolons in literals and comments stay inside their statement. Client directives, stored procedure delimiters, template languages and vendor-specific syntax can produce inaccurate results. These are parser checks, not database validation.
 - Schema checks cover SELECT references. Match table keys to the qualification in your query. Lookup ignores ASCII case. Unqualified columns in ambiguous joins are skipped. Completion is scoped to the current statement and is best-effort on incomplete SQL.
 - The server accepts full and incremental changes, uses UTF-16 positions and sends versioned push diagnostics. Limits are 2 MiB per document, 128 KiB per statement, 100 diagnostics and 256 completion suggestions.
-- OpenIDEA builds with the integration can select **Settings → Languages & Frameworks → Language Servers → SQL → dbx-sql-lsp**. That integration uses the server for diagnostics and keeps the IDE's live data-source completion. Other LSP clients can use both diagnostics and completion directly.
+
+## OpenIDEA
+
+Install [DBX SQL Diagnostics](https://github.com/gejun123456/openidea-dbx-sql) separately. It registers the server for diagnostics only, keeping OpenIDEA's own data-source completion. The server runs locally from PATH.
+
+Version 0.3.0 advertises `capabilities.experimental.openidea.sqlDialect = true`. Hosts implementing the proposed extension can send an `openidea/sqlDialect` notification after opening a document and whenever the selected dialect changes.
+
+```json
+{"textDocument":{"uri":"file:///project/query.sql"},"dialect":"postgres"}
+```
+
+Each document has an independent dialect. A change rechecks the current text without requiring another edit. A null or unsupported value restores extension-based detection. Closing the document discards the hint. An explicit server dialect other than `auto` takes precedence. Older clients continue using the existing configuration and file extensions.
 
 ## Development
 

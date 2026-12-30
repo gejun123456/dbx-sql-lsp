@@ -20,6 +20,7 @@ fn stdio_edit_complete_reconfigure_close() {
     );
     let init = read();
     assert_eq!(init["result"]["capabilities"]["positionEncoding"], "utf-16");
+    assert_eq!(init["result"]["capabilities"]["experimental"]["openidea"]["sqlDialect"], true);
     assert_eq!(init["result"]["capabilities"]["completionProvider"]["triggerCharacters"], json!([".", " "]));
     send(json!({"method":"initialized","params":{}}));
     let uri = "file:///test.sql";
@@ -77,6 +78,39 @@ fn stdio_edit_complete_reconfigure_close() {
     }
     send(json!({"method":"textDocument/didClose","params":{"textDocument":{"uri":uri}}}));
     assert_eq!(read()["params"], json!({"uri":uri,"diagnostics":[]}));
+    // The server can host different SQL consoles in one workspace.
+    let other = "file:///second.sql";
+    let query = "SELECT * FROM users LIMIT 1, 10;";
+    let open = |uri: &str| {
+        json!({"method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":uri,"languageId":"sql","version":1,"text":query}
+        }})
+    };
+    let dialect = |uri: &str, value: Value| {
+        json!({"method":"openidea/sqlDialect",
+        "params":{"textDocument":{"uri":uri},"dialect":value}})
+    };
+    for file in [uri, other] {
+        send(open(file));
+        assert_eq!(read()["params"]["diagnostics"], json!([]));
+    }
+    send(dialect(uri, json!("postgres")));
+    let first = read();
+    assert_eq!(first["params"]["uri"], uri);
+    assert_eq!(first["params"]["diagnostics"][0]["code"], "syntax");
+    send(dialect(other, json!("mysql")));
+    let second = read();
+    assert_eq!(second["params"]["uri"], other);
+    assert_eq!(second["params"]["diagnostics"], json!([]));
+    send(json!({"method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},
+        "contentChanges":[{"text":query}]}}));
+    assert_eq!(read()["params"]["diagnostics"][0]["code"], "syntax");
+    send(dialect(uri, Value::Null));
+    assert_eq!(read()["params"]["diagnostics"], json!([]));
+    send(dialect(uri, json!("postgres")));
+    assert_eq!(read()["params"]["diagnostics"][0]["code"], "syntax");
+    send(dialect(uri, json!("snowflake")));
+    assert_eq!(read()["params"]["diagnostics"], json!([]));
     send(json!({"id":3,"method":"shutdown","params":null}));
     assert_eq!(read()["id"], 3);
     send(json!({"method":"exit","params":null}));
